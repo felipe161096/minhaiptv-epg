@@ -2,7 +2,10 @@ name: EPG diário
 
 on:
   schedule:
-    - cron: "41 4 * * *"   # 01:41 em Brasília / 05:41 na Itália
+    # Duas vezes por dia, fora da hora cheia (o GitHub atrasa menos). Se uma rodada atrasar
+    # muito ou falhar, a outra cobre: o guia guarda 44 h à frente.
+    - cron: "23 3 * * *"    # 04:23 na Itália / 00:23 em Brasília
+    - cron: "23 14 * * *"   # 15:23 na Itália / 11:23 em Brasília
   workflow_dispatch:        # botão "Run workflow" pra rodar na hora
 
 permissions:
@@ -26,17 +29,17 @@ jobs:
           git clone --depth 1 https://github.com/iptv-org/epg.git grabber
           cd grabber && npm install
 
-      - name: Montar a lista de canais (BR + IT)
+      - name: Montar a lista de canais (BR + IT + PT + Pluto)
         run: python3 scripts/montar_canais.py grabber/sites custom.channels.xml
 
-      - name: Baixar a programação (2 dias)
+      - name: Baixar a programação (3 dias)
         working-directory: grabber
-        run: npm run grab --- --channels=../custom.channels.xml --output=../guide.xml --days=2 --maxConnections=5 --timeout=20000
+        run: npm run grab --- --channels=../custom.channels.xml --output=../guide.xml --days=3 --maxConnections=5 --timeout=20000
 
       - name: Converter pra epg.json
         run: python3 scripts/converter.py guide.xml epg.json
 
-      # Branch "dados" com UM commit só, sobrescrito todo dia: o repositório não
+      # Branch "dados" com UM commit só, sobrescrito a cada rodada: o repositório não
       # cresce com o tempo. O app lê:
       # https://raw.githubusercontent.com/<usuario>/minhaiptv-epg/dados/epg.json
       - name: Publicar no branch "dados"

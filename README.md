@@ -1,15 +1,18 @@
 # minhaiptv-epg
 
-Gera todo dia o guia de programação (EPG) dos canais do Brasil e da Itália
-usados pelo app **Minha IPTV**, e publica um `epg.json` pequeno (~100–300 KB)
-no branch `dados`, que o app baixa no máximo a cada 12h.
+Gera duas vezes por dia o guia de programação (EPG) usado pelo app **Minha IPTV** e
+publica um `epg.json` no branch `dados`. O app baixa no máximo a cada 6 h.
 
-- Fontes: grabber do [iptv-org/epg](https://github.com/iptv-org/epg) —
-  mi.tv e meuguia.tv (BR); SuperGuidaTV, RaiPlay, Mediaset e Sky (IT).
+- Fontes: grabber do [iptv-org/epg](https://github.com/iptv-org/epg): mi.tv e meuguia.tv
+  (Brasil); RaiPlay, Mediaset, Sky e SuperGuidaTV (Itália); RTP, MEO e TVI (Portugal);
+  Pluto TV (Brasil e Itália).
 - `scripts/montar_canais.py`: escolhe uma fonte por canal.
-- `scripts/converter.py`: XMLTV → JSON curto (só de 1h atrás até 30h à frente).
-- `.github/workflows/epg.yml`: roda 1x por dia (e pelo botão "Run workflow").
+- `scripts/converter.py`: XMLTV -> JSON curto, de 1 h atrás até 44 h à frente.
+- `.github/workflows/epg.yml`: agendamento e botão "Run workflow".
 
-O branch `dados` tem sempre um commit só (sobrescrito), então o repositório
-não cresce. Se o GitHub pausar o agendamento por inatividade (acontece em
-repositórios públicos sem commits por 60 dias), reative em Actions.
+Por que duas vezes e 44 h: em 2026-12-24 o GitHub rodou com 7 h de atraso, e o guia de 30 h
+acabava às 19h da Itália. Com a folga atual, uma rodada pode atrasar ou falhar.
+
+Branches: `dados` (guia) e `apk` (versões do app, publicadas por `tools/publicar.sh` no projeto
+do app). Os dois têm sempre um commit só, sobrescrito, então o repositório não cresce. Se o
+GitHub pausar o agendamento por inatividade, reative em Actions.
