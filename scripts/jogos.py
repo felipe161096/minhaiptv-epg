@@ -7,7 +7,8 @@ atual (próximo jogo da liga) e baixa essa e a seguinte. Aqui dá pra esperar en
 outra; na TV, as 22 consultas de uma vez estouravam o limite e a aba mostrava erro.
 
 Formato: {"gerado": <seg>, "jogos": [{"i": início, "m": mandante, "v": visitante, "c": competição,
-"l": liga, "r": rodada, "s": temporada, "pm": gols, "pv": gols, "st": situação}, ...]}
+"l": liga, "r": rodada, "s": temporada, "pm": gols, "pv": gols, "st": situação,
+"em": escudo, "ev": escudo}, ...]}
 Uso: jogos.py jogos.json
 """
 import json
@@ -33,7 +34,7 @@ LIGAS = {
     "5071": "Conference League",
 }
 ESPERA_SEG = 2.5
-DIAS_PRA_TRAS, DIAS_PRA_FRENTE = 1, 21
+DIAS_PRA_TRAS, DIAS_PRA_FRENTE = 1, 30
 
 
 def consultar(caminho, **parametros):
@@ -63,7 +64,8 @@ def montar(e, liga):
     if i is None or not e.get("strHomeTeam") or not e.get("strAwayTeam"):
         return None
     jogo = {"i": i, "m": e["strHomeTeam"], "v": e["strAwayTeam"], "c": LIGAS[liga], "l": liga}
-    for chave, campo in (("r", "intRound"), ("s", "strSeason"), ("pm", "intHomeScore"), ("pv", "intAwayScore"), ("st", "strStatus")):
+    for chave, campo in (("r", "intRound"), ("s", "strSeason"), ("pm", "intHomeScore"), ("pv", "intAwayScore"), ("st", "strStatus"),
+                         ("em", "strHomeTeamBadge"), ("ev", "strAwayTeamBadge")):
         if e.get(campo) not in (None, ""):
             jogo[chave] = str(e[campo])
     return jogo

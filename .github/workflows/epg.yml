@@ -9,6 +9,7 @@ on:
   workflow_dispatch:        # botão "Run workflow" pra rodar na hora
   push:                     # mudou alguma coisa aqui: já publica com a versão nova
     branches: [main]
+    paths: ["scripts/montar_canais.py", "scripts/converter.py", ".github/workflows/epg.yml"]
 
 permissions:
   contents: write
@@ -41,13 +42,6 @@ jobs:
       - name: Converter pra epg.json
         run: python3 scripts/converter.py guide.xml epg.json
 
-      # Se os jogos falharem, o guia sai do mesmo jeito, com a agenda da rodada anterior.
-      - name: Agenda de futebol
-        run: |
-          python3 scripts/jogos.py jogos.json || \
-          curl -sfL "https://raw.githubusercontent.com/${GITHUB_REPOSITORY}/dados/jogos.json" -o jogos.json || \
-          rm -f jogos.json
-
       # Branch "dados" com UM commit só, sobrescrito a cada rodada: o repositório não
       # cresce com o tempo. O app lê:
       # https://raw.githubusercontent.com/<usuario>/minhaiptv-epg/dados/epg.json
@@ -55,7 +49,7 @@ jobs:
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
         run: |
-          mkdir pub && cp epg.json pub/ && { cp jogos.json pub/ 2>/dev/null || true; } && cd pub
+          mkdir pub && cp epg.json pub/ && cd pub
           git init -q -b dados
           git config user.name "github-actions[bot]"
           git config user.email "41898282+github-actions[bot]@users.noreply.github.com"

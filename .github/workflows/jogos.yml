@@ -1,0 +1,38 @@
+name: Agenda de futebol
+
+# Separada do guia de propósito: leva uns 3 minutos, e o guia demora mais de meia hora.
+on:
+  schedule:
+    - cron: "41 1,5,9,13,17,21 * * *"
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ["scripts/jogos.py", ".github/workflows/jogos.yml"]
+
+permissions:
+  contents: write
+
+concurrency: jogos
+
+jobs:
+  jogos:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+
+      # Se nenhuma liga responder, o script falha aqui e a agenda anterior continua publicada.
+      - name: Montar a agenda
+        run: mkdir pub && python3 scripts/jogos.py pub/jogos.json
+
+      - name: Publicar no branch "jogos" (um commit só, sobrescrito)
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          cd pub
+          git init -q -b jogos
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          git commit -q -m "Jogos $(date -u +%FT%H:%M)"
+          git push -f "https://x-access-token:${GITHUB_TOKEN}@github.com/${GITHUB_REPOSITORY}.git" jogos
