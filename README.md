@@ -11,8 +11,10 @@ publica um `epg.json` no branch `dados`. O app baixa no máximo a cada 6 h.
   programa quando a fonte informa.
 - `scripts/jogos.py`: agenda de futebol (Brasil, Carioca, Itália e copas) -> `jogos.json`, da
   TheSportsDB. Uma consulta a cada 2,5 s, pra respeitar o limite da chave grátis.
-- `scripts/filmes.py`: filmes de domínio público ou Creative Commons, segundo o Wikidata, com vídeo no
-  Internet Archive ou no Wikimedia Commons -> `filmes.json`. Uma vez por semana, branch `filmes`.
+- `scripts/filmes.py`: filmes livres, com vídeo no Wikimedia Commons ou no Internet Archive ->
+  `filmes.json`. Uma vez por semana, branch `filmes`. Os critérios estão no começo do script.
+- `scripts/brasileiros.json`: filmes brasileiros de até 1955, conferidos à mão. Para incluir outro,
+  basta uma linha com o nome do item no Internet Archive, o título e o ano.
 - `.github/workflows/jogos.yml`: roda `jogos.py` 6 vezes por dia e publica no branch `jogos`.
 - `.github/workflows/epg.yml`: agendamento e botão "Run workflow".
 

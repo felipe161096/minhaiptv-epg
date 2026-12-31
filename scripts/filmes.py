@@ -1,25 +1,28 @@
 #!/usr/bin/env python3
 """Filmes que podem ser vistos de graça, dentro da lei -> filmes.json, pro app Minha IPTV.
 
-Quem diz que um filme é livre é o Wikidata, revisado pela comunidade: domínio público (P6216) ou
-licença Creative Commons (P275). A licença escrita no Internet Archive NÃO serve pra isso: quem
-preenche é quem enviou o arquivo, e lá "Sabrina" (1954) aparece como livre. O vídeo vem do Internet
-Archive ou do Wikimedia Commons, que o próprio Wikidata aponta pra cada filme.
-"Domínio público" aqui costuma ser o dos Estados Unidos; em outros países o prazo pode ser outro.
-Filme estrangeiro de 1931 em diante (no caso do Brasil, com menos de 70 anos) só entra se o vídeo
-estiver no Commons, que confere a licença no país de origem, ou se for Creative Commons.
+De onde vêm:
+- Wikimedia Commons: todo filme com vídeo lá, porque o Commons só aceita obra livre e confere a licença.
+- Internet Archive: só se o Wikidata, revisado pela comunidade, disser que o filme é domínio público
+  (P6216) ou Creative Commons (P275), e ele for dos Estados Unidos ou de até 1930. A licença escrita lá
+  NÃO serve: quem preenche é quem enviou o arquivo, e "Sabrina" (1954) aparece como livre.
+- brasileiros.json: filmes brasileiros no Internet Archive, escolhidos à mão. No Brasil, o filme fica
+  livre 70 anos depois de divulgado (Lei 9.610, art. 44); o script confere o ano a cada rodada.
+"Domínio público" costuma ser o dos Estados Unidos; em outros países o prazo pode ser outro.
 
 Formato: {"v": versão, "gerado": seg, "filmes": [{"id": "Q...", "t": título, "o": título original, "a": ano,
 "d": minutos, "g": [gêneros], "l": idioma, "b": bandeira, "s": resumo, "r": direção, "p": pôster, "u": vídeo}, ...]}
-Primeiro os longas falados, depois os mudos, por fim os curtas; em cada grupo, os mais conhecidos
+Primeiro os brasileiros, depois os longas falados, depois os mudos, por fim os curtas; em cada grupo, os mais conhecidos
 primeiro (número de Wikipédias que têm artigo sobre o filme). Resumos: Wikipédia em português (CC BY-SA).
 Uso: filmes.py filmes.json
 """
 import http.client
 import json
+import os
 import re
 import sys
 import time
+import unicodedata
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -33,15 +36,17 @@ MINUTOS_LONGA = 40
 BITS_POR_SEG = 3_000_000  # acima disso pesa demais pra uma TV simples e pra internet do celular
 ADULTO = ("pornogr", "erótic", "erotic")  # o app é da família toda
 
-# filme, curta, animação, documentário, mudo, telefilme
-TIPOS = ["Q11424", "Q24862", "Q202866", "Q93204", "Q226730", "Q506240"]
+# filme, longa, curta, animação, longa animado, curta animado, documentário, mudo, telefilme
+TIPOS = ["Q11424", "Q24869", "Q24862", "Q202866", "Q29168811", "Q17517379", "Q93204", "Q226730", "Q506240"]
 # CC BY 4.0/3.0, CC BY-SA 4.0/3.0, CC0
 LICENCAS = "wd:Q20007257 wd:Q14947546 wd:Q18199165 wd:Q14946043 wd:Q6938433"
 # Uma consulta por tipo, licença e fonte: numa só, passava dos 60 s que o Wikidata permite, e ele
 # corta a resposta no meio (chega um JSON quebrado, sem código de erro).
 CONSULTA = "SELECT ?f ?x ?n WHERE { ?f wdt:P31 wd:%s ; wdt:%s ?x . %s ?f wikibase:sitelinks ?n . }"
-FONTES = {"ia": "P724", "v": "P10"}  # Internet Archive, vídeo no Commons
-LIVRES = ["?f wdt:P6216 wd:Q19652 .", "VALUES ?lic { %s } ?f wdt:P275 ?lic ." % LICENCAS]
+DOMINIO_PUBLICO = "?f wdt:P6216 wd:Q19652 ."
+CC_NO_WIKIDATA = "VALUES ?lic { %s } ?f wdt:P275 ?lic ." % LICENCAS
+# (chave, propriedade, condição): vídeo no Commons; Internet Archive só com a licença no Wikidata
+FONTES = [("v", "P10", ""), ("ia", "P724", DOMINIO_PUBLICO), ("ia", "P724", CC_NO_WIKIDATA)]
 
 IDIOMAS = {"Q5146": "pt", "Q750553": "pt", "Q652": "it", "Q1860": "en", "Q150": "fr", "Q188": "de",
            "Q1321": "es", "Q5287": "ja", "Q7737": "ru"}
@@ -74,23 +79,22 @@ def candidatos(buscar):
     """{Q...: {"ia": [...], "v": [...], "cc": Creative Commons, "n": artigos}}, os mais conhecidos primeiro."""
     filmes = {}
     for tipo in TIPOS:
-        for condicao in LIVRES:
-            for chave, prop in FONTES.items():
-                try:
-                    r = buscar("https://query.wikidata.org/sparql", {"query": CONSULTA % (tipo, prop, condicao), "format": "json"})
-                except RuntimeError as e:
-                    print("aviso:", tipo, prop, e)  # os outros tipos continuam valendo
-                    continue
-                linhas = r["results"]["bindings"]
-                print(tipo, prop, condicao[:16], len(linhas))
-                for linha in linhas:
-                    q = linha["f"]["value"].rsplit("/", 1)[-1]
-                    f = filmes.setdefault(q, {"ia": [], "v": [], "cc": False, "n": int(linha["n"]["value"])})
-                    f["cc"] = f["cc"] or condicao == LIVRES[1]
-                    # O vídeo vem como endereço (.../Special:FilePath/Nome%20do%20filme.webm).
-                    valor = urllib.parse.unquote(linha["x"]["value"].rsplit("/Special:FilePath/", 1)[-1])
-                    if valor not in f[chave]:
-                        f[chave].append(valor)
+        for chave, prop, condicao in FONTES:
+            try:
+                r = buscar("https://query.wikidata.org/sparql", {"query": CONSULTA % (tipo, prop, condicao), "format": "json"})
+            except RuntimeError as e:
+                print("aviso:", tipo, prop, e)  # os outros tipos continuam valendo
+                continue
+            linhas = r["results"]["bindings"]
+            print(tipo, prop, condicao[:16] or "Commons", len(linhas))
+            for linha in linhas:
+                q = linha["f"]["value"].rsplit("/", 1)[-1]
+                f = filmes.setdefault(q, {"ia": [], "v": [], "cc": False, "n": int(linha["n"]["value"])})
+                f["cc"] = f["cc"] or condicao == CC_NO_WIKIDATA
+                # O vídeo vem como endereço (.../Special:FilePath/Nome%20do%20filme.webm).
+                valor = urllib.parse.unquote(linha["x"]["value"].rsplit("/Special:FilePath/", 1)[-1])
+                if valor not in f[chave]:
+                    f[chave].append(valor)
     return dict(sorted(filmes.items(), key=lambda kv: -kv[1]["n"]))
 
 
@@ -118,11 +122,33 @@ def valores(ficha, prop):
     return [c["mainsnak"]["datavalue"]["value"] for c in lista if c.get("mainsnak", {}).get("datavalue")]
 
 
+def original(ficha):
+    return next((v["text"] for v in valores(ficha, "P1476") if isinstance(v, dict) and "text" in v), None)
+
+
 def titulo(ficha):
-    """O nome do artigo em português é o título usado no Brasil; o rótulo do Wikidata às vezes é o original."""
-    artigo = ficha.get("sitelinks", {}).get("ptwiki", {}).get("title")
-    nome = artigo or texto(ficha, "labels")
-    return re.sub(r"\s*\([^)]*\)$", "", nome) or nome if nome else None
+    """Título em português (do artigo ou do rótulo); senão o original, se a pessoa consegue ler."""
+    rotulos, nome_original = ficha.get("labels") or {}, original(ficha)
+    nomes = [ficha.get("sitelinks", {}).get("ptwiki", {}).get("title")] + [rotulos.get(i, {}).get("value") for i in ("pt-br", "pt")]
+    nomes = [re.sub(r"\s*\([^)]*\)$", "", n) or n for n in nomes if n]
+    if nomes:
+        # Artigo com o título original ("Charade") e rótulo traduzido ("Charada"): vale o traduzido.
+        return next((n for n in nomes if n != nome_original), nomes[0])
+    if nome_original and re.match(r"[ -\u024F]+$", nome_original):
+        return nome_original
+    return texto(ficha, "labels")
+
+
+TITULO_NO_BRASIL = re.compile(
+    r"\((?:[^()]*?[;/,]\s*)?(?:no )?(?:prt?/)?(?:brasil|bra|br)\b\.?(?:\s*/\s*(?:portugal|prt|pt)\b\.?)?\s*[:,]?\s*"
+    r"([^;/()]+?)\s*(?:[;/)]|,? ou |,? prt\b|,? pt\b|,? em portugal)", re.I)
+
+
+def titulo_no_brasil(resumo):
+    """"His Girl Friday (bra: Jejum de Amor; prt: ...) é um filme" -> "Jejum de Amor"."""
+    m = TITULO_NO_BRASIL.search((resumo or "")[:260])
+    nome = m[1].strip(" \"“”'’:,.") if m else ""
+    return nome if 1 < len(nome) <= 60 and not re.match(r"(prt?|pt|no|em|portugal)\b", nome, re.I) else None
 
 
 def generos(ficha, nomes):
@@ -136,22 +162,28 @@ def generos(ficha, nomes):
     return saida[:4]
 
 
-def resumos(fichas, buscar):
-    """{Q...: começo do artigo da Wikipédia em português}, 20 por consulta (o limite da API)."""
-    artigos = {f["sitelinks"]["ptwiki"]["title"]: q for q, f in fichas.items() if f.get("sitelinks", {}).get("ptwiki")}
-    saida, titulos = {}, list(artigos)
+def cortar(t, limite=320):
+    return t if len(t) <= limite else t[:limite].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
+
+
+def artigos(titulos, buscar):
+    """{título pedido: começo do artigo na Wikipédia em português}, 20 por consulta (o limite da API)."""
+    saida = {}
     for i in range(0, len(titulos), 20):
+        lote = titulos[i:i + 20]
         try:
             r = buscar("https://pt.wikipedia.org/w/api.php", {
                 "action": "query", "format": "json", "prop": "extracts", "exintro": 1, "explaintext": 1, "exlimit": 20,
-                "titles": "|".join(titulos[i:i + 20])})
+                "redirects": 1, "titles": "|".join(lote)}).get("query", {})
         except RuntimeError as e:
             print("aviso:", e)
             continue
-        for pagina in r.get("query", {}).get("pages", {}).values():
-            t = " ".join((pagina.get("extract") or "").split())
-            if pagina.get("title") in artigos and t:
-                saida[artigos[pagina["title"]]] = t if len(t) <= 320 else t[:320].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
+        muda = {x["from"]: x["to"] for x in r.get("normalized", []) + r.get("redirects", [])}
+        textos = {p.get("title"): " ".join((p.get("extract") or "").split()) for p in r.get("pages", {}).values()}
+        for pedido in lote:
+            final = muda.get(pedido, pedido)
+            if t := textos.get(muda.get(final, final)):
+                saida[pedido] = t
         time.sleep(0.3)
     return saida
 
@@ -220,12 +252,15 @@ def video_commons(arquivo, _ano, buscar):
     return (url, round(float(info.get("duration") or 0) / 60) or None) if url else None
 
 
+def livre_no_brasil_ate():
+    return time.gmtime().tm_year - 71
+
+
 def achar_video(dados, ficha, buscar):
     """O primeiro vídeo que serve, do Commons (licença conferida) ou do Internet Archive."""
     fontes = [(video_commons, dados["v"])]
     ano_do_filme, paises = ano(ficha), ids_de(ficha, "P495")
-    # Brasil: filme fica livre 70 anos depois de divulgado (Lei 9.610, art. 44).
-    livre_ate = time.gmtime().tm_year - 71 if "Q155" in paises else 1930
+    livre_ate = livre_no_brasil_ate() if "Q155" in paises else 1930
     if dados["cc"] or "Q30" in paises or (ano_do_filme and ano_do_filme <= livre_ate):
         fontes.append((video_ia, dados["ia"]))
     esperado = minutos(ficha)
@@ -236,15 +271,20 @@ def achar_video(dados, ficha, buscar):
             except (RuntimeError, KeyError, TypeError, ValueError) as e:
                 print("aviso:", e)
                 continue
-            # Bem mais curto que o filme: é trailer ou trecho.
-            if achado and not (esperado and achado[1] and achado[1] < esperado * 0.6):
+            # Bem mais curto que o filme: é trailer ou trecho. Sem duração pra comparar, só longa ou mudo.
+            minimo = esperado * 0.6 if esperado else 0 if mudo(ficha) else MINUTOS_LONGA
+            if achado and (achado[1] or 0) >= minimo:
                 return achado
     return None
 
 
+def emoji(sigla):
+    return "".join(chr(0x1F1E6 + ord(letra) - ord("A")) for letra in sigla)
+
+
 def bandeira(ficha):
     sigla = next((PAISES[p] for p in ids_de(ficha, "P495") if p in PAISES), None)
-    return "".join(chr(0x1F1E6 + ord(letra) - ord("A")) for letra in sigla) if sigla else None
+    return emoji(sigla) if sigla else None
 
 
 def poster(ficha):
@@ -253,6 +293,37 @@ def poster(ficha):
             if isinstance(nome, str):
                 return "https://commons.wikimedia.org/wiki/Special:FilePath/" + urllib.parse.quote(nome.replace(" ", "_")) + "?width=330"
     return None
+
+
+def sem_acento(t):
+    return re.sub(r"[^a-z0-9]", "", unicodedata.normalize("NFKD", t).lower())
+
+
+def brasileiros(buscar):
+    """Os de brasileiros.json que já são livres e têm vídeo: os falados mais novos primeiro."""
+    with open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "brasileiros.json"), encoding="utf-8") as f:
+        lista = [x for x in json.load(f) if x.get("cc") or x["a"] <= livre_no_brasil_ate()]
+    nomes = {x["ia"]: [f"{x['t']} (filme)", f"{x['t']} (filme de {x['a']})", f"{x['t']} ({x['a']})", x["t"]] for x in lista}
+    textos = artigos([n for v in nomes.values() for n in v], buscar)
+    saida = []
+    for x in sorted(lista, key=lambda x: (x.get("l") == "mudo", -x["a"])):
+        try:
+            video = video_ia(x["ia"], None if x.get("cc") else x["a"], buscar)
+        except (RuntimeError, KeyError, TypeError, ValueError) as e:
+            print("aviso:", e)
+            continue
+        if not video or (video[1] or 0) < DURACAO_MINIMA:
+            print("sem vídeo:", x["t"])
+            continue
+        # O artigo tem que ser deste filme, não de uma música ou de outro com o mesmo nome.
+        resumo = next((t for n in nomes[x["ia"]] if (t := textos.get(n)) and re.search("filme|cinema|document", t)
+                       and any(str(x["a"] + d) in t for d in (-1, 0, 1))), None)
+        f = {"id": "ia-" + x["ia"], "t": x["t"], "o": x.get("o"), "a": x["a"], "d": video[1], "g": x["g"], "l": x.get("l", "pt"),
+             "b": emoji(x.get("b", "BR")), "s": cortar(resumo) if resumo else None, "r": x.get("r"),
+             "p": "https://archive.org/services/img/" + urllib.parse.quote(x["ia"]), "u": video[0]}
+        saida.append({k: v for k, v in f.items() if v})
+    print(len(saida), "brasileiros")
+    return saida
 
 
 def mudo(ficha):
@@ -266,6 +337,10 @@ def escolher(livres, fichas, nomes):
         ficha = fichas.get(q, {})
         if not titulo(ficha) or any(parte in (nomes.get(g) or "").lower() for g in ids_de(ficha, "P136") for parte in ADULTO):
             continue
+        # Propaganda nazista tem no Commons, por interesse histórico; aqui não.
+        if any("propaganda" in (nomes.get(g) or "").lower() for g in ids_de(ficha, "P136")) and \
+                bandeira(ficha) == emoji("DE") and 1933 <= (ano(ficha) or 0) <= 1945:
+            continue
         d = minutos(ficha)
         grupos[2 if d is not None and d < MINUTOS_LONGA else 1 if mudo(ficha) else 0].append(q)
     print("longas falados, longas mudos, curtas:", [len(g) for g in grupos])
@@ -274,12 +349,13 @@ def escolher(livres, fichas, nomes):
 
 def gerar(buscar=baixar):
     livres = candidatos(buscar)
-    print(len(livres), "filmes livres com vídeo no Wikidata")
+    print(len(livres), "filmes candidatos no Wikidata")
     fichas = entidades(list(livres), buscar, "labels|claims|sitelinks")
     apoio = sorted({x for f in fichas.values() for p in ("P136", "P57") for x in ids_de(f, p)})
     nomes = {q: texto(f, "labels") for q, f in entidades(apoio, buscar, "labels").items()}
     ids = escolher(livres, fichas, nomes)
-    resumo = resumos({q: fichas[q] for q in ids}, buscar)
+    artigo = {q: fichas[q].get("sitelinks", {}).get("ptwiki", {}).get("title") for q in ids}
+    textos = artigos([t for t in artigo.values() if t], buscar)
     with ThreadPoolExecutor(4) as grupo:
         videos = dict(zip(ids, grupo.map(lambda q: achar_video(livres[q], fichas[q], buscar), ids)))
 
@@ -288,20 +364,23 @@ def gerar(buscar=baixar):
         ficha, video = fichas[q], videos.get(q)
         if not video:
             continue
-        nome = titulo(ficha)
-        original = next((v["text"] for v in valores(ficha, "P1476") if isinstance(v, dict) and "text" in v), None)
+        resumo = textos.get(artigo[q])
+        nome = titulo_no_brasil(resumo) or titulo(ficha)
         f = {
-            "id": q, "t": nome, "o": original if original != nome else None, "a": ano(ficha),
+            "id": q, "t": nome, "o": original(ficha) if original(ficha) != nome else None, "a": ano(ficha),
             "d": minutos(ficha) or video[1], "g": generos(ficha, nomes),
             "l": "mudo" if mudo(ficha) else next((IDIOMAS[i] for i in ids_de(ficha, "P364") if i in IDIOMAS), None),
-            "b": bandeira(ficha), "s": resumo.get(q),
+            "b": bandeira(ficha), "s": cortar(resumo) if resumo else None,
             "r": ", ".join(nomes[d] for d in ids_de(ficha, "P57") if nomes.get(d)) or None,
             "p": poster(ficha), "u": video[0],
         }
         if (f["d"] or 0) < DURACAO_MINIMA:
             continue
         filmes.append({k: v for k, v in f.items() if v not in (None, [], "")})
-    return {"v": VERSAO, "gerado": int(time.time()), "filmes": filmes}
+    nossos = brasileiros(buscar)
+    repetidos = {(sem_acento(f["t"]), f["a"]) for f in nossos}
+    outros = [f for f in filmes if not any((sem_acento(f["t"]), f.get("a", 0) + n) in repetidos for n in (-1, 0, 1))]
+    return {"v": VERSAO, "gerado": int(time.time()), "filmes": nossos + outros}
 
 
 if __name__ == "__main__":

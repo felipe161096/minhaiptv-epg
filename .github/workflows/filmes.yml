@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
   push:
     branches: [main]
-    paths: ["scripts/filmes.py", ".github/workflows/filmes.yml"]
+    paths: ["scripts/filmes.py", "scripts/brasileiros.json", ".github/workflows/filmes.yml"]
 
 permissions:
   contents: write
