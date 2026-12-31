@@ -6,10 +6,13 @@ licença Creative Commons (P275). A licença escrita no Internet Archive NÃO se
 preenche é quem enviou o arquivo, e lá "Sabrina" (1954) aparece como livre. O vídeo vem do Internet
 Archive ou do Wikimedia Commons, que o próprio Wikidata aponta pra cada filme.
 "Domínio público" aqui costuma ser o dos Estados Unidos; em outros países o prazo pode ser outro.
+Filme estrangeiro de 1931 em diante (no caso do Brasil, com menos de 70 anos) só entra se o vídeo
+estiver no Commons, que confere a licença no país de origem, ou se for Creative Commons.
 
-Formato: {"gerado": seg, "filmes": [{"id": "Q...", "t": título, "o": título original, "a": ano,
-"d": minutos, "g": [gêneros], "l": idioma, "s": resumo, "r": direção, "p": pôster, "u": vídeo}, ...]}
-Os mais conhecidos primeiro (número de Wikipédias que têm artigo sobre o filme).
+Formato: {"v": versão, "gerado": seg, "filmes": [{"id": "Q...", "t": título, "o": título original, "a": ano,
+"d": minutos, "g": [gêneros], "l": idioma, "b": bandeira, "s": resumo, "r": direção, "p": pôster, "u": vídeo}, ...]}
+Primeiro os longas falados, depois os mudos, por fim os curtas; em cada grupo, os mais conhecidos
+primeiro (número de Wikipédias que têm artigo sobre o filme). Resumos: Wikipédia em português (CC BY-SA).
 Uso: filmes.py filmes.json
 """
 import http.client
@@ -23,8 +26,12 @@ import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 
 UA = "MinhaIPTV-filmes/1.0 (https://github.com/felipe161096/minhaiptv-epg)"
-MAX_FILMES = 1200
+VERSAO = 2  # o app ignora catálogo mais antigo: o 1º tinha filme adulto e vídeo trocado
+LIMITES = (900, 350, 250)  # longas falados, longas mudos, curtas
 DURACAO_MINIMA = 4  # minutos; menos que isso é registro ou trecho
+MINUTOS_LONGA = 40
+BITS_POR_SEG = 3_000_000  # acima disso pesa demais pra uma TV simples e pra internet do celular
+ADULTO = ("pornogr", "erótic", "erotic")  # o app é da família toda
 
 # filme, curta, animação, documentário, mudo, telefilme
 TIPOS = ["Q11424", "Q24862", "Q202866", "Q93204", "Q226730", "Q506240"]
@@ -38,7 +45,12 @@ LIVRES = ["?f wdt:P6216 wd:Q19652 .", "VALUES ?lic { %s } ?f wdt:P275 ?lic ." % 
 
 IDIOMAS = {"Q5146": "pt", "Q750553": "pt", "Q652": "it", "Q1860": "en", "Q150": "fr", "Q188": "de",
            "Q1321": "es", "Q5287": "ja", "Q7737": "ru"}
-PREFERENCIA = ["pt-br", "pt", "it", "en"]
+# País de origem -> bandeira (os países antigos usam a do atual; a União Soviética não tem)
+PAISES = {"Q155": "BR", "Q38": "IT", "Q172579": "IT", "Q45": "PT", "Q30": "US", "Q142": "FR", "Q183": "DE", "Q41304": "DE",
+          "Q43287": "DE", "Q7318": "DE", "Q145": "GB", "Q174193": "GB", "Q29": "ES", "Q17": "JP", "Q159": "RU", "Q16": "CA",
+          "Q408": "AU", "Q96": "MX", "Q414": "AR", "Q668": "IN", "Q148": "CN", "Q35": "DK", "Q34": "SE", "Q20": "NO",
+          "Q33": "FI", "Q40": "AT", "Q31": "BE", "Q55": "NL", "Q36": "PL", "Q213": "CZ", "Q28": "HU", "Q39": "CH"}
+PREFERENCIA = ["pt-br", "pt", "it", "en", "mul"]
 
 
 def baixar(url, dados=None, tentativas=3):
@@ -59,7 +71,7 @@ def baixar(url, dados=None, tentativas=3):
 
 
 def candidatos(buscar):
-    """{Q...: {"ia": [...], "v": [...], "n": artigos}}, os mais conhecidos primeiro."""
+    """{Q...: {"ia": [...], "v": [...], "cc": Creative Commons, "n": artigos}}, os mais conhecidos primeiro."""
     filmes = {}
     for tipo in TIPOS:
         for condicao in LIVRES:
@@ -73,7 +85,8 @@ def candidatos(buscar):
                 print(tipo, prop, condicao[:16], len(linhas))
                 for linha in linhas:
                     q = linha["f"]["value"].rsplit("/", 1)[-1]
-                    f = filmes.setdefault(q, {"ia": [], "v": [], "n": int(linha["n"]["value"])})
+                    f = filmes.setdefault(q, {"ia": [], "v": [], "cc": False, "n": int(linha["n"]["value"])})
+                    f["cc"] = f["cc"] or condicao == LIVRES[1]
                     # O vídeo vem como endereço (.../Special:FilePath/Nome%20do%20filme.webm).
                     valor = urllib.parse.unquote(linha["x"]["value"].rsplit("/Special:FilePath/", 1)[-1])
                     if valor not in f[chave]:
@@ -87,7 +100,7 @@ def entidades(ids, buscar, props):
     for i in range(0, len(ids), 50):
         r = buscar("https://www.wikidata.org/w/api.php", {
             "action": "wbgetentities", "format": "json", "ids": "|".join(ids[i:i + 50]),
-            "props": props, "languages": "|".join(PREFERENCIA)})
+            "props": props, "languages": "|".join(PREFERENCIA), "sitefilter": "ptwiki"})
         fichas.update(r.get("entities", {}))
         time.sleep(0.3)
     return fichas
@@ -103,6 +116,44 @@ def valores(ficha, prop):
     lista = [c for c in ficha.get("claims", {}).get(prop, []) if c.get("rank") != "deprecated"]
     lista = [c for c in lista if c.get("rank") == "preferred"] or lista
     return [c["mainsnak"]["datavalue"]["value"] for c in lista if c.get("mainsnak", {}).get("datavalue")]
+
+
+def titulo(ficha):
+    """O nome do artigo em português é o título usado no Brasil; o rótulo do Wikidata às vezes é o original."""
+    artigo = ficha.get("sitelinks", {}).get("ptwiki", {}).get("title")
+    nome = artigo or texto(ficha, "labels")
+    return re.sub(r"\s*\([^)]*\)$", "", nome) or nome if nome else None
+
+
+def generos(ficha, nomes):
+    """"Filme sobre crimes" -> "crimes"; "filme mudo" sai, porque o idioma já diz."""
+    saida = []
+    for g in ids_de(ficha, "P136"):
+        nome = (nomes.get(g) or "").lower().replace("comédia cinematográfica", "comédia").replace("cinema western", "faroeste")
+        nome = re.sub(r"^(filme|cinema) (de|sobre) ", "", nome)
+        if nome and nome not in ("filme mudo", "curta-metragem") and nome not in saida:
+            saida.append(nome)
+    return saida[:4]
+
+
+def resumos(fichas, buscar):
+    """{Q...: começo do artigo da Wikipédia em português}, 20 por consulta (o limite da API)."""
+    artigos = {f["sitelinks"]["ptwiki"]["title"]: q for q, f in fichas.items() if f.get("sitelinks", {}).get("ptwiki")}
+    saida, titulos = {}, list(artigos)
+    for i in range(0, len(titulos), 20):
+        try:
+            r = buscar("https://pt.wikipedia.org/w/api.php", {
+                "action": "query", "format": "json", "prop": "extracts", "exintro": 1, "explaintext": 1, "exlimit": 20,
+                "titles": "|".join(titulos[i:i + 20])})
+        except RuntimeError as e:
+            print("aviso:", e)
+            continue
+        for pagina in r.get("query", {}).get("pages", {}).values():
+            t = " ".join((pagina.get("extract") or "").split())
+            if pagina.get("title") in artigos and t:
+                saida[artigos[pagina["title"]]] = t if len(t) <= 320 else t[:320].rsplit(" ", 1)[0].rstrip(",.;:") + "…"
+        time.sleep(0.3)
+    return saida
 
 
 def ids_de(ficha, prop):
@@ -121,12 +172,17 @@ def minutos(ficha):
     return None
 
 
-def video_ia(ident, buscar):
-    """(url, minutos) do melhor MP4 do item: H.264 primeiro, porque toda TV toca."""
+def ano_errado(nome, ano_do_filme):
+    """O nome do arquivo tem um ano, e nenhum é o do filme: é outro filme com título parecido."""
+    anos = [int(a) for a in re.findall(r"(?<!\d)(18[89]\d|19\d\d)(?![\dxp])", nome)]  # de 2000 em diante costuma ser a data do envio
+    return bool(anos and ano_do_filme) and all(abs(a - ano_do_filme) > 5 for a in anos)
+
+
+def video_ia(ident, ano_do_filme, buscar):
+    """(url, minutos) do MP4 do item: o melhor que não pese demais, H.264 primeiro, porque toda TV toca."""
     ficha = buscar("https://archive.org/metadata/" + urllib.parse.quote(ident), None)
     if ficha.get("is_dark") or ficha.get("nodownload"):
         return None
-    ordem = {"h.264": 0, "h.264 ia": 1, "mpeg4": 2, "512kb mpeg4": 3}
 
     def duracao(a):
         t = str(a.get("length") or "0")
@@ -135,17 +191,22 @@ def video_ia(ident, buscar):
         except ValueError:
             return 0.0
 
-    mp4 = [a for a in ficha.get("files", []) if a.get("name", "").lower().endswith(".mp4") and not a.get("private")]
+    def ordem(a):
+        bits = int(a.get("size") or 0) * 8 / max(duracao(a), 1)
+        pesado = bits > BITS_POR_SEG
+        return not a.get("format", "").lower().startswith("h.264"), pesado, bits if pesado else -bits
+
+    mp4 = [a for a in ficha.get("files", []) if a.get("name", "").lower().endswith(".mp4") and not a.get("private")
+           and not ano_errado(a["name"], ano_do_filme)]
     if not mp4:
         return None
     maior = max(duracao(a) for a in mp4)
     # Item com vários vídeos (extras, trailers): só valem os que têm a duração do filme.
-    mp4 = [a for a in mp4 if duracao(a) >= maior * 0.9]
-    a = min(mp4, key=lambda x: ordem.get(x.get("format", "").lower(), 9))
+    a = min((a for a in mp4 if duracao(a) >= maior * 0.9), key=ordem)
     return f"https://archive.org/download/{urllib.parse.quote(ident)}/{urllib.parse.quote(a['name'])}", round(maior / 60) or None
 
 
-def video_commons(arquivo, buscar):
+def video_commons(arquivo, _ano, buscar):
     """(url, minutos) da versão até 720p; o original costuma ser pesado demais pra uma TV simples."""
     r = buscar("https://commons.wikimedia.org/w/api.php", {
         "action": "query", "format": "json", "titles": "File:" + arquivo,
@@ -159,15 +220,31 @@ def video_commons(arquivo, buscar):
     return (url, round(float(info.get("duration") or 0) / 60) or None) if url else None
 
 
-def achar_video(dados, buscar):
-    for funcao, lista in ((video_ia, dados["ia"]), (video_commons, dados["v"])):
-        for item in lista[:2]:
+def achar_video(dados, ficha, buscar):
+    """O primeiro vídeo que serve, do Commons (licença conferida) ou do Internet Archive."""
+    fontes = [(video_commons, dados["v"])]
+    ano_do_filme, paises = ano(ficha), ids_de(ficha, "P495")
+    # Brasil: filme fica livre 70 anos depois de divulgado (Lei 9.610, art. 44).
+    livre_ate = time.gmtime().tm_year - 71 if "Q155" in paises else 1930
+    if dados["cc"] or "Q30" in paises or (ano_do_filme and ano_do_filme <= livre_ate):
+        fontes.append((video_ia, dados["ia"]))
+    esperado = minutos(ficha)
+    for funcao, lista in fontes:
+        for item in lista[:3]:
             try:
-                if achado := funcao(item, buscar):
-                    return achado
+                achado = funcao(item, ano_do_filme, buscar)
             except (RuntimeError, KeyError, TypeError, ValueError) as e:
                 print("aviso:", e)
+                continue
+            # Bem mais curto que o filme: é trailer ou trecho.
+            if achado and not (esperado and achado[1] and achado[1] < esperado * 0.6):
+                return achado
     return None
+
+
+def bandeira(ficha):
+    sigla = next((PAISES[p] for p in ids_de(ficha, "P495") if p in PAISES), None)
+    return "".join(chr(0x1F1E6 + ord(letra) - ord("A")) for letra in sigla) if sigla else None
 
 
 def poster(ficha):
@@ -178,39 +255,53 @@ def poster(ficha):
     return None
 
 
-def gerar(buscar=baixar, maximo=MAX_FILMES):
+def mudo(ficha):
+    return "Q226730" in ids_de(ficha, "P31") + ids_de(ficha, "P136")
+
+
+def escolher(livres, fichas, nomes):
+    """Ids em ordem de exibição: longas falados, longas mudos e curtas, cada grupo até o seu limite."""
+    grupos = ([], [], [])
+    for q in livres:  # já vem dos mais conhecidos pros menos
+        ficha = fichas.get(q, {})
+        if not titulo(ficha) or any(parte in (nomes.get(g) or "").lower() for g in ids_de(ficha, "P136") for parte in ADULTO):
+            continue
+        d = minutos(ficha)
+        grupos[2 if d is not None and d < MINUTOS_LONGA else 1 if mudo(ficha) else 0].append(q)
+    print("longas falados, longas mudos, curtas:", [len(g) for g in grupos])
+    return [q for grupo, limite in zip(grupos, LIMITES) for q in grupo[:limite]]
+
+
+def gerar(buscar=baixar):
     livres = candidatos(buscar)
     print(len(livres), "filmes livres com vídeo no Wikidata")
-    ids = list(livres)[:maximo + maximo // 4]  # sobra pros que não tiverem vídeo que preste
-    fichas = entidades(ids, buscar, "labels|descriptions|claims")
+    fichas = entidades(list(livres), buscar, "labels|claims|sitelinks")
     apoio = sorted({x for f in fichas.values() for p in ("P136", "P57") for x in ids_de(f, p)})
     nomes = {q: texto(f, "labels") for q, f in entidades(apoio, buscar, "labels").items()}
+    ids = escolher(livres, fichas, nomes)
+    resumo = resumos({q: fichas[q] for q in ids}, buscar)
     with ThreadPoolExecutor(4) as grupo:
-        videos = dict(zip(ids, grupo.map(lambda q: achar_video(livres[q], buscar), ids)))
+        videos = dict(zip(ids, grupo.map(lambda q: achar_video(livres[q], fichas[q], buscar), ids)))
 
     filmes = []
     for q in ids:
-        ficha, video = fichas.get(q, {}), videos.get(q)
-        titulo = texto(ficha, "labels")
-        if not video or not titulo:
+        ficha, video = fichas[q], videos.get(q)
+        if not video:
             continue
+        nome = titulo(ficha)
         original = next((v["text"] for v in valores(ficha, "P1476") if isinstance(v, dict) and "text" in v), None)
         f = {
-            "id": q, "t": titulo, "o": original if original != titulo else None, "a": ano(ficha),
-            "d": minutos(ficha) or video[1],
-            "g": [nomes[g] for g in ids_de(ficha, "P136") if nomes.get(g)][:4],
-            "l": "mudo" if "Q226730" in ids_de(ficha, "P31") + ids_de(ficha, "P136")
-            else next((IDIOMAS[i] for i in ids_de(ficha, "P364") if i in IDIOMAS), None),
-            "s": texto(ficha, "descriptions"),
+            "id": q, "t": nome, "o": original if original != nome else None, "a": ano(ficha),
+            "d": minutos(ficha) or video[1], "g": generos(ficha, nomes),
+            "l": "mudo" if mudo(ficha) else next((IDIOMAS[i] for i in ids_de(ficha, "P364") if i in IDIOMAS), None),
+            "b": bandeira(ficha), "s": resumo.get(q),
             "r": ", ".join(nomes[d] for d in ids_de(ficha, "P57") if nomes.get(d)) or None,
             "p": poster(ficha), "u": video[0],
         }
-        if f["d"] is not None and f["d"] < DURACAO_MINIMA:
+        if (f["d"] or 0) < DURACAO_MINIMA:
             continue
-        if video[1] and video[1] < f["d"] * 0.6:
-            continue  # trailer ou trecho no lugar do filme
         filmes.append({k: v for k, v in f.items() if v not in (None, [], "")})
-    return {"gerado": int(time.time()), "filmes": filmes[:maximo]}
+    return {"v": VERSAO, "gerado": int(time.time()), "filmes": filmes}
 
 
 if __name__ == "__main__":
