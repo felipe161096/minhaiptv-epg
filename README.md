@@ -7,7 +7,10 @@ publica um `epg.json` no branch `dados`. O app baixa no máximo a cada 6 h.
   (Brasil); RaiPlay, Mediaset, Sky e SuperGuidaTV (Itália); RTP, MEO e TVI (Portugal);
   Pluto TV (Brasil e Itália).
 - `scripts/montar_canais.py`: escolhe uma fonte por canal.
-- `scripts/converter.py`: XMLTV -> JSON curto, de 1 h atrás até 44 h à frente.
+- `scripts/converter.py`: XMLTV -> JSON curto, de 1 h atrás até 44 h à frente, com a imagem do
+  programa quando a fonte informa.
+- `scripts/jogos.py`: agenda de futebol (Brasil, Carioca, Itália e copas) -> `jogos.json`, da
+  TheSportsDB. Uma consulta a cada 2,5 s, pra respeitar o limite da chave grátis.
 - `.github/workflows/epg.yml`: agendamento e botão "Run workflow".
 
 Por que duas vezes e 44 h: em 2026-12-24 o GitHub rodou com 7 h de atraso, e o guia de 30 h
