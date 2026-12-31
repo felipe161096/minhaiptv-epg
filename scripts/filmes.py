@@ -12,6 +12,7 @@ Formato: {"gerado": seg, "filmes": [{"id": "Q...", "t": título, "o": título or
 Os mais conhecidos primeiro (número de Wikipédias que têm artigo sobre o filme).
 Uso: filmes.py filmes.json
 """
+import http.client
 import json
 import re
 import sys
@@ -26,16 +27,13 @@ MAX_FILMES = 1200
 DURACAO_MINIMA = 4  # minutos; menos que isso é registro ou trecho
 
 # filme, curta, animação, documentário, mudo, telefilme
-TIPOS = "wd:Q11424 wd:Q24862 wd:Q202866 wd:Q93204 wd:Q226730 wd:Q506240"
+TIPOS = ["Q11424", "Q24862", "Q202866", "Q93204", "Q226730", "Q506240"]
 # CC BY 4.0/3.0, CC BY-SA 4.0/3.0, CC0
 LICENCAS = "wd:Q20007257 wd:Q14947546 wd:Q18199165 wd:Q14946043 wd:Q6938433"
-CONSULTA = """SELECT DISTINCT ?f ?ia ?v ?n WHERE {
-  VALUES ?tipo { %s }
-  ?f wdt:P31 ?tipo . %s
-  OPTIONAL { ?f wdt:P724 ?ia } OPTIONAL { ?f wdt:P10 ?v }
-  FILTER(BOUND(?ia) || BOUND(?v))
-  ?f wikibase:sitelinks ?n .
-}"""
+# Uma consulta por tipo, licença e fonte: numa só, passava dos 60 s que o Wikidata permite, e ele
+# corta a resposta no meio (chega um JSON quebrado, sem código de erro).
+CONSULTA = "SELECT ?f ?x ?n WHERE { ?f wdt:P31 wd:%s ; wdt:%s ?x . %s ?f wikibase:sitelinks ?n . }"
+FONTES = {"ia": "P724", "v": "P10"}  # Internet Archive, vídeo no Commons
 LIVRES = ["?f wdt:P6216 wd:Q19652 .", "VALUES ?lic { %s } ?f wdt:P275 ?lic ." % LICENCAS]
 
 IDIOMAS = {"Q5146": "pt", "Q750553": "pt", "Q652": "it", "Q1860": "en", "Q150": "fr", "Q188": "de",
@@ -50,24 +48,36 @@ def baixar(url, dados=None, tentativas=3):
             pedido = urllib.request.Request(url, data=corpo, headers={"User-Agent": UA, "Accept": "application/json"})
             with urllib.request.urlopen(pedido, timeout=90) as r:
                 return json.loads(r.read())
-        except (urllib.error.URLError, TimeoutError, ValueError) as e:
+        except (OSError, http.client.HTTPException, ValueError) as e:
             erro = e
-            time.sleep(5 * (n + 1))
+            if isinstance(e, urllib.error.HTTPError) and e.code in (401, 403, 404):
+                break
+            # 429 = consultas demais; o serviço diz quanto esperar
+            espera = str(getattr(e, "headers", None) and e.headers.get("Retry-After") or "")
+            time.sleep(min(int(espera), 120) if espera.isdigit() else 5 * (n + 1))
     raise RuntimeError(f"{url[:120]}: {erro}")
 
 
 def candidatos(buscar):
     """{Q...: {"ia": [...], "v": [...], "n": artigos}}, os mais conhecidos primeiro."""
     filmes = {}
-    for condicao in LIVRES:
-        r = buscar("https://query.wikidata.org/sparql", {"query": CONSULTA % (TIPOS, condicao), "format": "json"})
-        for linha in r["results"]["bindings"]:
-            q = linha["f"]["value"].rsplit("/", 1)[-1]
-            f = filmes.setdefault(q, {"ia": [], "v": [], "n": int(linha["n"]["value"])})
-            for chave in ("ia", "v"):
-                valor = linha.get(chave, {}).get("value")
-                if valor and valor not in f[chave]:
-                    f[chave].append(valor)
+    for tipo in TIPOS:
+        for condicao in LIVRES:
+            for chave, prop in FONTES.items():
+                try:
+                    r = buscar("https://query.wikidata.org/sparql", {"query": CONSULTA % (tipo, prop, condicao), "format": "json"})
+                except RuntimeError as e:
+                    print("aviso:", tipo, prop, e)  # os outros tipos continuam valendo
+                    continue
+                linhas = r["results"]["bindings"]
+                print(tipo, prop, condicao[:16], len(linhas))
+                for linha in linhas:
+                    q = linha["f"]["value"].rsplit("/", 1)[-1]
+                    f = filmes.setdefault(q, {"ia": [], "v": [], "n": int(linha["n"]["value"])})
+                    # O vídeo vem como endereço (.../Special:FilePath/Nome%20do%20filme.webm).
+                    valor = urllib.parse.unquote(linha["x"]["value"].rsplit("/Special:FilePath/", 1)[-1])
+                    if valor not in f[chave]:
+                        f[chave].append(valor)
     return dict(sorted(filmes.items(), key=lambda kv: -kv[1]["n"]))
 
 
@@ -197,6 +207,8 @@ def gerar(buscar=baixar, maximo=MAX_FILMES):
         }
         if f["d"] is not None and f["d"] < DURACAO_MINIMA:
             continue
+        if video[1] and video[1] < f["d"] * 0.6:
+            continue  # trailer ou trecho no lugar do filme
         filmes.append({k: v for k, v in f.items() if v not in (None, [], "")})
     return {"gerado": int(time.time()), "filmes": filmes[:maximo]}
 
