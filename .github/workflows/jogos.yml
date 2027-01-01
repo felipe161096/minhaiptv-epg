@@ -1,6 +1,6 @@
 name: Agenda de futebol
 
-# Separada do guia de propósito: leva uns 3 minutos, e o guia demora mais de meia hora.
+# Separada do guia de propósito: leva uns 15 minutos e roda mais vezes.
 on:
   schedule:
     - cron: "41 1,5,9,13,17,21 * * *"
@@ -17,7 +17,7 @@ concurrency: jogos
 jobs:
   jogos:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v5
 
